@@ -1,0 +1,408 @@
+"""Tab "Vết tìm kiếm": xem từng lần lặp – node đang xét, các node con và frontier.
+Với DLS: xem từng dòng của bảng vết đệ quy (State, Depth, Action, Next state, Result)."""
+import tkinter as tk
+from tkinter import ttk
+
+from Backend import ALGO_INFO, short, moved_tile
+
+from ..drawing import board_size, draw_board, round_rect
+from ..theme import C, FONT, FONT_BOLD, STATUS_STYLE, fmt
+
+# Cột của bảng vết: (id, tiêu đề, độ rộng)
+COLUMNS = {
+    "graph": (("i", "#", 46), ("node", "Node đang xét", 112), ("g", "g", 40),
+              ("front", "Frontier", 72), ("expl", "Explored", 72), ("new", "Thêm mới", 62)),
+    # DLS: giống bảng in ra ở BTTL Buổi 7
+    "dls": (("i", "#", 40), ("node", "State", 96), ("depth", "Depth", 44),
+            ("act", "Action", 52), ("next", "Next state", 96), ("res", "Result", 76)),
+}
+
+
+class TraceTab:
+    def __init__(self, parent, kit, get_delay):
+        self.kit, self.root = kit, kit.root
+        self.get_delay = get_delay      # lấy tốc độ phát từ thanh "Tốc độ" của PlayerPanel
+        self.run = None
+        self.ti = 0                     # chỉ số trong run["trace"] đang xem
+        self.playing = False
+        self._play_id = None
+        self.frame = self._build(parent)
+
+    # ------------------------------------------------------------------ UI
+    def _build(self, parent):
+        K, P = self.kit, self.kit.px
+        f = tk.Frame(parent, bg=C["panel"])
+
+        # --- thanh điều khiển
+        tc = tk.Frame(f, bg=C["panel"])
+        tc.pack(fill="x")
+        self.lbl = K.label(tc, "", 11, bold=True)
+        self.lbl.pack(side="left")
+        self.btn_play = K.button(tc, "▶  Phát vết", self.toggle_play, pady=P(4))
+        self.btn_play.pack(side="right", padx=(P(8), 0))
+        self.btn_last = K.button(tc, "»", lambda: self.set_ti(len(self.run["trace"]) - 1)
+                                 if self.run else None, kind="ghost", size=13, pady=P(0))
+        self.btn_next = K.button(tc, "›", lambda: self.set_ti(self.ti + 1), kind="ghost",
+                                 size=13, pady=P(0))
+        self.btn_prev = K.button(tc, "‹", lambda: self.set_ti(self.ti - 1), kind="ghost",
+                                 size=13, pady=P(0))
+        self.btn_first = K.button(tc, "«", lambda: self.set_ti(0), kind="ghost", size=13, pady=P(0))
+        for b in (self.btn_last, self.btn_next, self.btn_prev, self.btn_first):
+            b.pack(side="right")
+
+        self.note = K.label(f, "", 8, C["subtle"], anchor="w")
+        self.note.pack(fill="x")
+
+        # --- vùng vẽ: node đang xét + tối đa 4 node con
+        self.c_cell, self.c_pad = P(34), P(5)
+        self.k_cell, self.k_pad = P(20), P(3)
+        self.CW, self.CH = P(450), P(166)
+        self.canvas = tk.Canvas(f, width=self.CW, height=self.CH, bg=C["panel"],
+                                highlightthickness=0)
+        self.canvas.pack(pady=(P(10), P(4)))
+
+        # lời giải thích: chữ thường, chiều cao tự co theo nội dung (không để khoảng trống)
+        self.explain = K.label(f, "", 9, C["muted"], anchor="w", justify="left",
+                               wraplength=P(440))
+        self.explain.pack(fill="x", pady=(0, P(10)))
+
+        # --- bảng các lần lặp
+        tf = tk.Frame(f, bg=C["panel"])
+        tf.pack(fill="both", expand=True)
+        self.tree = ttk.Treeview(tf, show="headings", height=5, selectmode="browse")
+        self.mode = None
+        self._set_columns("graph")
+        self.tree.tag_configure("odd", background=C["stripe"])
+        self.tree.tag_configure("goal", foreground=C["path"])
+        self.tree.tag_configure("fail", foreground=C["danger"])
+        self.tree.tag_configure("init", foreground=C["subtle"])
+        self.tree.tag_configure("cut", foreground=STATUS_STYLE["cutoff"][1])
+        sb = ttk.Scrollbar(tf, orient="vertical", command=self.tree.yview)
+        self.tree.configure(yscrollcommand=sb.set)
+        self.tree.pack(side="left", fill="both", expand=True)
+        sb.pack(side="right", fill="y")
+        self.tree.bind("<<TreeviewSelect>>", self._on_tree_select)
+
+        self.clear()
+        return f
+
+    def _set_columns(self, mode):
+        """Đổi bộ cột của bảng: "graph" (BFS/DFS/UCS) hoặc "dls"."""
+        if mode == self.mode:
+            return
+        self.mode = mode
+        cols = COLUMNS[mode]
+        self.tree.configure(columns=[c for c, _, _ in cols], displaycolumns="#all")
+        for c, h, w in cols:
+            self.tree.heading(c, text=h)
+            self.tree.column(c, width=self.kit.px(w), anchor="center", stretch=True)
+
+    # ------------------------------------------------------------- nạp dữ liệu
+    def clear(self):
+        self.pause()
+        self.run, self.ti = None, 0
+        self.tree.delete(*self.tree.get_children())
+        self.canvas.delete("all")
+        self.canvas.create_text(self.CW / 2, self.CH / 2, text="Chưa có vết tìm kiếm",
+                                fill=C["subtle"], font=(FONT, 11))
+        self.lbl.config(text="")
+        self.note.config(text="")
+        self.explain.config(text="BFS/DFS/UCS: mỗi lần lặp lấy 1 node khỏi frontier rồi sinh các "
+                                 "node con.\nDLS: mỗi dòng là một bước của hàm đệ quy dls(node, "
+                                 "depth) – Gọi đệ quy, Cutoff hoặc Success.")
+        self._update_controls()
+
+    def load(self, run):
+        """Nạp vết của một lần chạy và mở ngay lần lặp (dòng) cuối cùng."""
+        self.pause()
+        self.run = run
+        self.tree.delete(*self.tree.get_children())
+        trace = run["trace"]
+        dls = run.get("kind") == "dls"
+        self._set_columns("dls" if dls else "graph")
+        unit = "dòng vết" if dls else "lần lặp"
+        if run["trace_truncated"]:
+            self.note.config(text=f"Chỉ lưu vết {fmt(run['trace_limit'])} {unit} đầu + {unit} "
+                                  f"cuối (tổng {fmt(run['iterations'])} {unit}).")
+        else:
+            self.note.config(text=f"Tổng {fmt(run['iterations'])} {unit}.")
+        self.ti = len(trace) - 1
+        if dls:
+            for k, t in enumerate(trace):
+                tag = {"success": "goal", "cutoff": "cut"}.get(t["result"], "")
+                self.tree.insert("", "end", iid=str(k), tags=(tag, "odd" if k % 2 else ""),
+                                 values=(t["i"], short(t["node"]), t["depth"], t["action"] or "—",
+                                         short(t["next"]) if t["next"] else "—",
+                                         STATUS_STYLE[t["result"]][0]))
+            self._update()
+            return
+        for k, t in enumerate(trace):
+            last = k == len(trace) - 1
+            tag = "init" if k == 0 else ("goal" if t["goal"] else
+                                         ("fail" if last and not run["found"] else ""))
+            new = sum(1 for _, _, st, _ in t["children"] if st in ("add", "goal"))
+            self.tree.insert("", "end", iid=str(k), tags=(tag, "odd" if k % 2 else ""),
+                             values=(t["i"], short(t["node"]) if t["node"] else "—",
+                                     fmt(t["cost"]),
+                                     fmt(t["frontier_size"]), fmt(t["explored_size"]),
+                                     new if k else "—"))
+        self._update()
+
+    # ------------------------------------------------------------------ vẽ
+    def _draw(self, t):
+        P = self.kit.px
+        cv = self.canvas
+        cv.delete("all")
+        goal = self.run["goal"]
+        x0, y0 = P(6), P(26)
+        size = board_size(self.c_cell, self.c_pad)
+
+        # lần lặp 0: chỉ có trạng thái đầu trong frontier
+        if t["node"] is None:
+            cv.create_text(x0, P(10), anchor="w", text="Khởi tạo", fill=C["muted"],
+                           font=(FONT, 9))
+            draw_board(cv, self.run["start"], x0, y0, self.c_cell, self.c_pad, P(2),
+                       (FONT_BOLD, 13), goal=goal, tag="cur")
+            cv.create_text(x0 + size + P(18), y0 + size / 2, anchor="w", fill=C["text"],
+                           font=(FONT, 10), text=f"frontier = [S]\nexplored = [ ]\n\n"
+                                                 f"S = {short(self.run['start'])}\n"
+                                                 f"G = {short(goal)}")
+            return
+
+        # node đang xét (viền cam)
+        cv.create_text(x0, P(10), anchor="w", text=f"Đang xét  ·  g = {fmt(t['cost'])}",
+                       fill=C["muted"], font=(FONT, 9))
+        round_rect(cv, x0 - P(3), y0 - P(3), x0 + size + P(3), y0 + size + P(3), P(10),
+                   fill="", outline=C["cur"], width=P(2))
+        draw_board(cv, t["node"], x0, y0, self.c_cell, self.c_pad, P(2), (FONT_BOLD, 13),
+                   goal=goal, tag="cur")
+
+        # UCS kiểm tra goal khi lấy node ra: node đang xét chính là đích → không sinh con
+        if t["goal"] and not t["children"]:
+            gx = x0 + size + P(28)
+            cv.create_text(gx, y0 + size / 2 - P(12), anchor="w", text="★ GOAL",
+                           fill=STATUS_STYLE["goal"][1], font=(FONT_BOLD, 16))
+            cv.create_text(gx, y0 + size / 2 + P(14), anchor="w", fill=C["muted"],
+                           font=(FONT, 9), text="Node lấy ra là trạng thái đích → dừng")
+            return
+
+        # các node con, viền màu theo kết quả (nét liền: được thêm/thay, nét đứt: bỏ qua)
+        ksize = board_size(self.k_cell, self.k_pad)
+        cx0 = x0 + size + P(26)
+        step = ksize + P(8)
+        yk = y0 + P(14)
+        mid = yk + ksize / 2
+        cv.create_line(x0 + size + P(8), mid, cx0 - P(8), mid, fill=C["subtle"], width=P(2),
+                       arrow="last", arrowshape=(P(8), P(10), P(4)))
+        cv.create_text(cx0, P(10), anchor="w", text="Node con", fill=C["muted"],
+                       font=(FONT, 9))
+        for k, (act, st, status, cost) in enumerate(t["children"]):
+            x = cx0 + k * step
+            txt, color = STATUS_STYLE[status]
+            cv.create_text(x + ksize / 2, y0 + P(4), text=f"{act} · g={cost}", fill=color,
+                           font=(FONT_BOLD, 8))
+            bold = status in ("add", "goal", "replace")
+            round_rect(cv, x - P(3), yk - P(3), x + ksize + P(3), yk + ksize + P(3), P(8),
+                       fill="", outline=color, width=P(2) if bold else 1,
+                       dash=() if bold else (3, 2))
+            draw_board(cv, st, x, yk, self.k_cell, self.k_pad, P(1), (FONT_BOLD, 8),
+                       goal=goal, highlight=moved_tile(t["node"], st), tag=f"k{k}")
+            cv.create_text(x + ksize / 2, yk + ksize + P(9), anchor="n", text=txt, fill=color,
+                           font=(FONT, 8), width=ksize + P(10), justify="center")
+
+    def _draw_dls(self, t):
+        """DLS: node đang gọi (độ sâu d) → hành động → node kế, kèm kết quả và thanh độ sâu."""
+        P = self.kit.px
+        cv = self.canvas
+        cv.delete("all")
+        run = self.run
+        goal, L, d = run["goal"], run["limit"], t["depth"]
+        res = t["result"]
+        txt, color = STATUS_STYLE[res]
+        x0, y0 = P(6), P(26)
+        size = board_size(self.c_cell, self.c_pad)
+
+        # node đang xét trong lời gọi dls(node, depth)
+        cv.create_text(x0, P(10), anchor="w", text=f"dls(node, depth = {d})  ·  g = {fmt(t['cost'])}",
+                       fill=C["muted"], font=(FONT, 9))
+        round_rect(cv, x0 - P(3), y0 - P(3), x0 + size + P(3), y0 + size + P(3), P(10),
+                   fill="", outline=C["cur"] if res == "call" else color, width=P(2))
+        draw_board(cv, t["node"], x0, y0, self.c_cell, self.c_pad, P(2), (FONT_BOLD, 13),
+                   goal=goal, tag="cur")
+
+        if res == "success":
+            gx = x0 + size + P(28)
+            cv.create_text(gx, y0 + size / 2 - P(12), anchor="w", text="★ Success",
+                           fill=color, font=(FONT_BOLD, 16))
+            cv.create_text(gx, y0 + size / 2 + P(14), anchor="w", fill=C["muted"],
+                           font=(FONT, 9), text=f"Node là GOAL ở độ sâu {d} → dừng")
+        elif t["next"] is not None:
+            # mũi tên + hành động, rồi node kế (nét đứt nếu bị Cutoff – không đi tiếp)
+            nx = x0 + size + P(72)
+            mid = y0 + size / 2
+            cut = res == "cutoff"
+            cv.create_line(x0 + size + P(10), mid, nx - P(10), mid, fill=color, width=P(2),
+                           arrow="last", arrowshape=(P(8), P(10), P(4)), dash=(4, 3) if cut else ())
+            cv.create_text((x0 + size + nx) / 2, mid - P(12), text=t["action"], fill=color,
+                           font=(FONT_BOLD, 9))
+            if cut:
+                cv.create_text((x0 + size + nx) / 2, mid + P(12), text="✂", fill=color,
+                               font=(FONT_BOLD, 12))
+            cv.create_text(nx, P(10), anchor="w", text=f"Next state · depth {d + 1}",
+                           fill=C["muted"], font=(FONT, 9))
+            round_rect(cv, nx - P(3), y0 - P(3), nx + size + P(3), y0 + size + P(3), P(10),
+                       fill="", outline=color, width=1 if cut else P(2),
+                       dash=(3, 2) if cut else ())
+            draw_board(cv, t["next"], nx, y0, self.c_cell, self.c_pad, P(2), (FONT_BOLD, 13),
+                       goal=goal, highlight=moved_tile(t["node"], t["next"]), tag="nxt")
+            rx = nx + size + P(14)
+            cv.create_text(rx, mid - P(10), anchor="w", text=txt, fill=color,
+                           font=(FONT_BOLD, 12))
+            cv.create_text(rx, mid + P(12), anchor="w", fill=C["muted"], font=(FONT, 8),
+                           text="depth = L, dừng" if cut else f"dls(…, {d + 1})")
+
+        # thanh độ sâu: các chấm 0..L, tô đậm tới độ sâu hiện tại
+        gy = y0 + size + P(16)
+        cv.create_text(x0, gy, anchor="w", text="Độ sâu", fill=C["muted"], font=(FONT, 8))
+        sx, step, r = x0 + P(46), P(11), P(4)
+        if L > 20:                      # L lớn: thu hẹp khoảng cách cho vừa khung
+            step = P(8)
+        for k in range(L + 1):
+            cx = sx + k * step
+            on = k <= d
+            fill = (color if k == d else C["cur"]) if on else ""
+            cv.create_oval(cx - r, gy - r, cx + r, gy + r, fill=fill,
+                           outline=fill or C["subtle"], width=1)
+        cv.create_text(sx + (L + 1) * step, gy, anchor="w", fill=C["muted"], font=(FONT, 8),
+                       text=f"{d} / L = {L}")
+
+    def _update_dls(self):
+        """Lời giải thích cho một dòng vết DLS."""
+        run, t = self.run, self.run["trace"][self.ti]
+        n = len(run["trace"]) - 1
+        self.lbl.config(text=f"Dòng {fmt(t['i'])} / {fmt(run['iterations'])}")
+        self._draw_dls(t)
+        d, L, node = t["depth"], run["limit"], short(t["node"])
+        if t["result"] == "success":
+            txt = (f"dls({node}, depth={d}): node là GOAL → trả về Success.\n"
+                   f"Lời giải {fmt(len(run['acts']))} bước, chi phí {fmt(run['cost'])} "
+                   "(lần ngược theo node cha).")
+        elif t["result"] == "cutoff":
+            txt = (f"dls({node}, depth={d}): depth = L = {L} → KHÔNG mở rộng nữa, trả về Cutoff.\n"
+                   f"(Giống BTTL: ghi hành động đầu tiên {t['action']} → {short(t['next'])} "
+                   "để minh hoạ nhánh bị cắt.)" if t["action"] else
+                   f"dls({node}, depth={d}): depth = L = {L} → trả về Cutoff.")
+        else:
+            txt = (f"dls({node}, depth={d}): chưa phải goal, depth < L = {L} → thử hành động "
+                   f"{t['action']}.\nGọi đệ quy dls({short(t['next'])}, depth={d + 1}).")
+        if self.ti == n and not run["found"]:
+            txt += ("\nKết thúc: Cutoff – có nhánh bị cắt ở độ sâu L, tăng L để tìm tiếp."
+                    if run["status"] == "Cutoff" else
+                    "\nKết thúc: Failure – đã thử hết mọi nhánh, không có goal.")
+        self.explain.config(text=txt)
+        self._select_row()
+
+    def _update(self):
+        """Vẽ lại canvas, lời giải thích và chọn dòng tương ứng trong bảng."""
+        run = self.run
+        if run.get("kind") == "dls":
+            self._update_dls()
+            return
+        trace = run["trace"]
+        n = len(trace) - 1
+        t = trace[self.ti]
+        self.lbl.config(text=f"Lần lặp {fmt(t['i'])} / {fmt(run['iterations'])}")
+        self._draw(t)
+
+        info = ALGO_INFO.get(run["algo"], {})
+        nxt = ", ".join(short(s) for s in t["next_up"]) or "∅"
+        if t["node"] is None:
+            txt = (f"Khởi tạo: frontier = [{short(run['start'])}], explored = [ ].\n"
+                   f"Mục tiêu G = {short(run['goal'])}.")
+            if run["found"] and len(run["path"]) == 1:
+                txt += "  S đã trùng G → không cần tìm."
+        else:
+            take = f"Lấy {short(t['node'])} (g = {fmt(t['cost'])}) ở {info.get('take', '?')}"
+            done = (f"lời giải {fmt(len(run['acts']))} bước, chi phí {fmt(run['cost'])}."
+                    if run["found"] else "")
+            if t["goal"] and not t["children"]:
+                # UCS: node vừa lấy ra chính là đích
+                self.explain.config(text=f"{take}.\nNode này là GOAL → dừng, {done}")
+                self._select_row()
+                return
+            txt = f"{take} → explored ({fmt(t['explored_size'])} node).\n"
+            parts = [f"{a} (g={c}): {STATUS_STYLE[st][0]}" for a, _, st, c in t["children"]]
+            txt += ("  ·  ".join(parts) if parts else "Không sinh được node con") + "\n"
+            if t["goal"]:
+                txt += f"Tìm thấy GOAL → dừng, {done}"
+            elif self.ti == n and not run["found"]:
+                txt += "Frontier rỗng → không tìm thấy goal."
+            else:
+                txt += f"Frontier: {fmt(t['frontier_size'])} node · tiếp theo: {nxt}"
+        self.explain.config(text=txt)
+        self._select_row()
+
+    def _select_row(self):
+        """Chọn dòng của lần lặp đang xem trong bảng."""
+        iid = str(self.ti)
+        if self.tree.selection() != (iid,):
+            self.tree.selection_set(iid)
+        self.tree.see(iid)
+        self._update_controls()
+
+    def _update_controls(self):
+        n = len(self.run["trace"]) - 1 if self.run else 0
+        for b, ok in ((self.btn_first, self.ti > 0), (self.btn_prev, self.ti > 0),
+                      (self.btn_next, self.ti < n), (self.btn_last, self.ti < n),
+                      (self.btn_play, n > 0)):
+            self.kit.enable(b, bool(self.run) and ok)
+        self.btn_play.config(text="⏸  Dừng" if self.playing else "▶  Phát vết")
+
+    # ------------------------------------------------------------ điều khiển
+    def set_ti(self, i, from_play=False):
+        if not self.run:
+            return
+        n = len(self.run["trace"]) - 1
+        if not from_play:
+            self.pause()
+        self.ti = max(0, min(i, n))
+        self._update()
+
+    def _on_tree_select(self, _e=None):
+        sel = self.tree.selection()
+        if sel and int(sel[0]) != self.ti:
+            self.set_ti(int(sel[0]))
+
+    def toggle_play(self):
+        """Tự động chạy qua từng lần lặp."""
+        if not self.run:
+            return
+        if self.playing:
+            self.pause()
+            return
+        if self.ti >= len(self.run["trace"]) - 1:
+            self.set_ti(0)
+        self.playing = True
+        self._update_controls()
+        self._play_id = self.root.after(self._delay(), self._tick)
+
+    def _delay(self):
+        return max(120, self.get_delay())
+
+    def _tick(self):
+        self._play_id = None
+        if not self.playing or not self.run:
+            return
+        self.set_ti(self.ti + 1, from_play=True)
+        if self.ti >= len(self.run["trace"]) - 1:
+            self.pause()
+            return
+        self._play_id = self.root.after(self._delay(), self._tick)
+
+    def pause(self):
+        self.playing = False
+        if self._play_id is not None:
+            self.root.after_cancel(self._play_id)
+            self._play_id = None
+        if hasattr(self, "btn_play"):
+            self._update_controls()
