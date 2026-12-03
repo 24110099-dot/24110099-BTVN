@@ -1,6 +1,6 @@
-from problem import Node, child_node
-from result import make_result, SearchCancelled
-from tracer import SearchTracer
+from ..problem import Node, child_node
+from ..result import make_result, SearchCancelled
+from ..tracer import SearchTracer
 
 DEFAULT_LIMIT = 5
 MAX_LIMIT = 30
