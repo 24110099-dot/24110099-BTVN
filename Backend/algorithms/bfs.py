@@ -1,7 +1,7 @@
-from ..frontier import Queue, enqueue, dequeue, is_empty, peek_front
-from ..problem import Node, child_node
-from ..result import make_result
-from ..tracer import SearchTracer
+from frontier import Queue, enqueue, dequeue, is_empty, peek_front
+from problem import Node, child_node
+from result import make_result
+from tracer import SearchTracer
 
 
 def BFS(problem, tracer=None):

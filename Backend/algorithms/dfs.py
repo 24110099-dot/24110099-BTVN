@@ -1,7 +1,7 @@
-from ..frontier import Stack, push, pop, is_empty, peek_back
-from ..problem import Node, child_node
-from ..result import make_result
-from ..tracer import SearchTracer
+from frontier import Stack, push, pop, is_empty, peek_back
+from problem import Node, child_node
+from result import make_result
+from tracer import SearchTracer
 
 
 def DFS(problem, tracer=None):

@@ -1,7 +1,7 @@
-from ..frontier import PriorityQueue
-from ..problem import Node, child_node
-from ..result import make_result
-from ..tracer import SearchTracer
+from frontier import PriorityQueue
+from problem import Node, child_node
+from result import make_result
+from tracer import SearchTracer
 
 
 def UCS(problem, tracer=None):

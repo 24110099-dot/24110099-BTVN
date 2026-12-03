@@ -1,15 +1,6 @@
-"""DLS – Tìm kiếm giới hạn độ sâu (Depth-Limited Search), viết đệ quy giống BTTL Buổi 7.
-
-Mỗi lần gọi dls(node, depth) trả về "Success" | "Cutoff" | "Failure":
-  - node là goal                    → Success
-  - depth == limit (không đi sâu nữa) → Cutoff
-  - thử lần lượt từng hành động, gọi đệ quy với depth + 1:
-      có nhánh Success → Success; có nhánh Cutoff → Cutoff; còn lại → Failure.
-Mỗi dòng vết (State, Depth, Action, Next state, Result) giống bảng in ra ở BTTL.
-"""
-from ..problem import Node, child_node
-from ..result import make_result, SearchCancelled
-from ..tracer import SearchTracer
+from problem import Node, child_node
+from result import make_result, SearchCancelled
+from tracer import SearchTracer
 
 DEFAULT_LIMIT = 5
 MAX_LIMIT = 30
@@ -19,8 +10,8 @@ def DLS(problem, tracer=None, limit=DEFAULT_LIMIT, stop=None):
     """stop: threading.Event (tuỳ chọn) – được set khi người dùng bấm Dừng."""
     tracer = tracer or SearchTracer()
     limit = max(0, min(int(limit), MAX_LIMIT))
-    visited = 0                 # số lần gọi dls (số node đã xét)
-    max_depth = 0               # độ sâu lớn nhất đã đi tới
+    visited = 0
+    max_depth = 0
     goal_node = None
 
     def row(node, depth, action, nxt, res):
@@ -43,7 +34,6 @@ def DLS(problem, tracer=None, limit=DEFAULT_LIMIT, stop=None):
 
         acts = problem.actions(node.state)
         if depth == limit:
-            # giống BTTL: ghi hành động đầu tiên nhưng KHÔNG đi tiếp
             a = acts[0] if acts else None
             row(node, depth, a, problem.result(node.state, a) if a else None, "cutoff")
             return "Cutoff"
