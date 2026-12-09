@@ -1,5 +1,6 @@
 """Tab "Vết tìm kiếm": xem từng lần lặp – node đang xét, các node con và frontier.
-Với DLS: xem từng dòng của bảng vết đệ quy (State, Depth, Action, Next state, Result)."""
+Greedy / A*: thêm h(n) và f(n) của node đang xét và từng node con.
+Với DLS / IDS: xem từng dòng của bảng vết đệ quy ([Limit,] State, Depth, Action, Next state, Result)."""
 import tkinter as tk
 from tkinter import ttk
 
@@ -15,7 +16,19 @@ COLUMNS = {
     # DLS: giống bảng in ra ở BTTL Buổi 7
     "dls": (("i", "#", 40), ("node", "State", 96), ("depth", "Depth", 44),
             ("act", "Action", 52), ("next", "Next state", 96), ("res", "Result", 76)),
+    # Greedy / A*: thêm h và f = hàm đánh giá dùng để chọn node
+    "informed": (("i", "#", 40), ("node", "Node đang xét", 104), ("g", "g", 34), ("h", "h", 34),
+                 ("f", "f", 34), ("front", "Frontier", 64), ("expl", "Explored", 64),
+                 ("new", "Thêm mới", 56)),
+    # IDS: giống bảng in ra ở notebook IDS (có thêm cột Limit)
+    "ids": (("i", "#", 38), ("lim", "Limit", 40), ("node", "State", 92), ("depth", "Depth", 42),
+            ("act", "Action", 50), ("next", "Next state", 92), ("res", "Result", 70)),
 }
+
+
+def _f_text(run, h, f):
+    """Giá trị dùng để chọn node: Greedy 'h=..', A* 'f=..'."""
+    return f"h={h}" if run["algo"] == "Greedy" else f"f={f}"
 
 
 class TraceTab:
@@ -87,7 +100,7 @@ class TraceTab:
         return f
 
     def _set_columns(self, mode):
-        """Đổi bộ cột của bảng: "graph" (BFS/DFS/UCS) hoặc "dls"."""
+        """Đổi bộ cột của bảng: "graph" (BFS/DFS/UCS), "informed" (Greedy/A*), "dls" hoặc "ids"."""
         if mode == self.mode:
             return
         self.mode = mode
@@ -96,6 +109,21 @@ class TraceTab:
         for c, h, w in cols:
             self.tree.heading(c, text=h)
             self.tree.column(c, width=self.kit.px(w), anchor="center", stretch=True)
+        # Treeview chỉ tính lại chiều rộng yêu cầu khi được configure: thiếu dòng này thì các cột
+        # mới giữ độ rộng mặc định 200 px và đẩy cửa sổ rộng ra mỗi lần đổi bộ cột
+        self.tree.configure(displaycolumns="#all")
+        self.tree.after_idle(self._fit_columns)
+
+    def _fit_columns(self):
+        """Chia phần bề rộng còn trống của bảng đều cho các cột (giống lúc mới mở chương trình)."""
+        cols = self.tree["columns"]
+        width = self.tree.winfo_width()
+        used = sum(self.tree.column(c, "width") for c in cols)
+        if width <= 1 or used >= width or not cols:
+            return
+        extra, n = width - used, len(cols)
+        for k, c in enumerate(cols):
+            self.tree.column(c, width=self.tree.column(c, "width") + extra // n + (k < extra % n))
 
     # ------------------------------------------------------------- nạp dữ liệu
     def clear(self):
@@ -107,9 +135,9 @@ class TraceTab:
                                 fill=C["subtle"], font=(FONT, 11))
         self.lbl.config(text="")
         self.note.config(text="")
-        self.explain.config(text="BFS/DFS/UCS: mỗi lần lặp lấy 1 node khỏi frontier rồi sinh các "
-                                 "node con.\nDLS: mỗi dòng là một bước của hàm đệ quy dls(node, "
-                                 "depth) – Gọi đệ quy, Cutoff hoặc Success.")
+        self.explain.config(text="BFS/DFS/UCS/Greedy/A*: mỗi lần lặp lấy 1 node khỏi frontier rồi "
+                                 "sinh các node con.\nDLS/IDS: mỗi dòng là một bước của hàm đệ quy "
+                                 "dls(node, depth) – Gọi đệ quy, Cutoff hoặc Success.")
         self._update_controls()
 
     def load(self, run):
@@ -118,8 +146,9 @@ class TraceTab:
         self.run = run
         self.tree.delete(*self.tree.get_children())
         trace = run["trace"]
-        dls = run.get("kind") == "dls"
-        self._set_columns("dls" if dls else "graph")
+        kind = run.get("kind")
+        dls = kind in ("dls", "ids")
+        self._set_columns(kind if kind in COLUMNS else "graph")
         unit = "dòng vết" if dls else "lần lặp"
         if run["trace_truncated"]:
             self.note.config(text=f"Chỉ lưu vết {fmt(run['trace_limit'])} {unit} đầu + {unit} "
@@ -130,20 +159,23 @@ class TraceTab:
         if dls:
             for k, t in enumerate(trace):
                 tag = {"success": "goal", "cutoff": "cut"}.get(t["result"], "")
+                values = (t["i"], short(t["node"]), t["depth"], t["action"] or "—",
+                          short(t["next"]) if t["next"] else "—", STATUS_STYLE[t["result"]][0])
+                if kind == "ids":
+                    values = values[:1] + (t["limit"],) + values[1:]
                 self.tree.insert("", "end", iid=str(k), tags=(tag, "odd" if k % 2 else ""),
-                                 values=(t["i"], short(t["node"]), t["depth"], t["action"] or "—",
-                                         short(t["next"]) if t["next"] else "—",
-                                         STATUS_STYLE[t["result"]][0]))
+                                 values=values)
             self._update()
             return
         for k, t in enumerate(trace):
             last = k == len(trace) - 1
             tag = "init" if k == 0 else ("goal" if t["goal"] else
                                          ("fail" if last and not run["found"] else ""))
-            new = sum(1 for _, _, st, _ in t["children"] if st in ("add", "goal"))
+            new = sum(1 for c in t["children"] if c[2] in ("add", "goal"))
+            hf = (t["h"], t["f"]) if kind == "informed" else ()
             self.tree.insert("", "end", iid=str(k), tags=(tag, "odd" if k % 2 else ""),
                              values=(t["i"], short(t["node"]) if t["node"] else "—",
-                                     fmt(t["cost"]),
+                                     fmt(t["cost"]), *hf,
                                      fmt(t["frontier_size"]), fmt(t["explored_size"]),
                                      new if k else "—"))
         self._update()
@@ -154,6 +186,7 @@ class TraceTab:
         cv = self.canvas
         cv.delete("all")
         goal = self.run["goal"]
+        informed = self.run.get("kind") == "informed"
         x0, y0 = P(6), P(26)
         size = board_size(self.c_cell, self.c_pad)
 
@@ -166,16 +199,21 @@ class TraceTab:
             cv.create_text(x0 + size + P(18), y0 + size / 2, anchor="w", fill=C["text"],
                            font=(FONT, 10), text=f"frontier = [S]\nexplored = [ ]\n\n"
                                                  f"S = {short(self.run['start'])}\n"
-                                                 f"G = {short(goal)}")
+                                                 f"G = {short(goal)}"
+                                                 + (f"\nh(S) = {t['h']}" if informed else ""))
             return
 
         # node đang xét (viền cam)
-        cv.create_text(x0, P(10), anchor="w", text=f"Đang xét  ·  g = {fmt(t['cost'])}",
-                       fill=C["muted"], font=(FONT, 9))
+        head = "Đang xét" if informed else f"Đang xét  ·  g = {fmt(t['cost'])}"
+        cv.create_text(x0, P(10), anchor="w", text=head, fill=C["muted"], font=(FONT, 9))
         round_rect(cv, x0 - P(3), y0 - P(3), x0 + size + P(3), y0 + size + P(3), P(10),
                    fill="", outline=C["cur"], width=P(2))
         draw_board(cv, t["node"], x0, y0, self.c_cell, self.c_pad, P(2), (FONT_BOLD, 13),
                    goal=goal, tag="cur")
+        if informed:
+            # Greedy / A*: g, h, f của node đang xét ghi ngay dưới bảng (không chồng "Node con")
+            cv.create_text(x0 + size / 2, y0 + size + P(14), fill=C["cur"], font=(FONT_BOLD, 9),
+                           text=f"g={fmt(t['cost'])} · h={t['h']} · f={t['f']}")
 
         # UCS kiểm tra goal khi lấy node ra: node đang xét chính là đích → không sinh con
         if t["goal"] and not t["children"]:
@@ -196,10 +234,11 @@ class TraceTab:
                        arrow="last", arrowshape=(P(8), P(10), P(4)))
         cv.create_text(cx0, P(10), anchor="w", text="Node con", fill=C["muted"],
                        font=(FONT, 9))
-        for k, (act, st, status, cost) in enumerate(t["children"]):
+        for k, (act, st, status, cost, *hf) in enumerate(t["children"]):
             x = cx0 + k * step
             txt, color = STATUS_STYLE[status]
-            cv.create_text(x + ksize / 2, y0 + P(4), text=f"{act} · g={cost}", fill=color,
+            val = _f_text(self.run, *hf) if hf else f"g={cost}"
+            cv.create_text(x + ksize / 2, y0 + P(4), text=f"{act} · {val}", fill=color,
                            font=(FONT_BOLD, 8))
             bold = status in ("add", "goal", "replace")
             round_rect(cv, x - P(3), yk - P(3), x + ksize + P(3), yk + ksize + P(3), P(8),
@@ -216,15 +255,17 @@ class TraceTab:
         cv = self.canvas
         cv.delete("all")
         run = self.run
-        goal, L, d = run["goal"], run["limit"], t["depth"]
+        goal, L, d = run["goal"], t.get("limit", run["limit"]), t["depth"]
         res = t["result"]
         txt, color = STATUS_STYLE[res]
         x0, y0 = P(6), P(26)
         size = board_size(self.c_cell, self.c_pad)
 
-        # node đang xét trong lời gọi dls(node, depth)
-        cv.create_text(x0, P(10), anchor="w", text=f"dls(node, depth = {d})  ·  g = {fmt(t['cost'])}",
-                       fill=C["muted"], font=(FONT, 9))
+        # node đang xét trong lời gọi dls(node, depth)  (IDS: thêm L của lần lặp hiện tại)
+        head = f"dls(node, depth = {d})  ·  g = {fmt(t['cost'])}"
+        if run.get("kind") == "ids":
+            head = f"IDS · L = {L}  ·  " + head
+        cv.create_text(x0, P(10), anchor="w", text=head, fill=C["muted"], font=(FONT, 9))
         round_rect(cv, x0 - P(3), y0 - P(3), x0 + size + P(3), y0 + size + P(3), P(10),
                    fill="", outline=C["cur"] if res == "call" else color, width=P(2))
         draw_board(cv, t["node"], x0, y0, self.c_cell, self.c_pad, P(2), (FONT_BOLD, 13),
@@ -236,7 +277,14 @@ class TraceTab:
                            fill=color, font=(FONT_BOLD, 16))
             cv.create_text(gx, y0 + size / 2 + P(14), anchor="w", fill=C["muted"],
                            font=(FONT, 9), text=f"Node là GOAL ở độ sâu {d} → dừng")
-        elif t["next"] is not None:
+        elif t["next"] is None:
+            # IDS: Cutoff không ghi hành động (giống notebook) – chỉ báo nhánh bị cắt
+            gx = x0 + size + P(28)
+            cv.create_text(gx, y0 + size / 2 - P(12), anchor="w", text="✂ Cutoff",
+                           fill=color, font=(FONT_BOLD, 16))
+            cv.create_text(gx, y0 + size / 2 + P(14), anchor="w", fill=C["muted"],
+                           font=(FONT, 9), text=f"depth = L = {L} → không mở rộng nữa")
+        else:
             # mũi tên + hành động, rồi node kế (nét đứt nếu bị Cutoff – không đi tiếp)
             nx = x0 + size + P(72)
             mid = y0 + size / 2
@@ -280,9 +328,10 @@ class TraceTab:
         """Lời giải thích cho một dòng vết DLS."""
         run, t = self.run, self.run["trace"][self.ti]
         n = len(run["trace"]) - 1
+        ids = run.get("kind") == "ids"
         self.lbl.config(text=f"Dòng {fmt(t['i'])} / {fmt(run['iterations'])}")
         self._draw_dls(t)
-        d, L, node = t["depth"], run["limit"], short(t["node"])
+        d, L, node = t["depth"], t.get("limit", run["limit"]), short(t["node"])
         if t["result"] == "success":
             txt = (f"dls({node}, depth={d}): node là GOAL → trả về Success.\n"
                    f"Lời giải {fmt(len(run['acts']))} bước, chi phí {fmt(run['cost'])} "
@@ -295,19 +344,31 @@ class TraceTab:
         else:
             txt = (f"dls({node}, depth={d}): chưa phải goal, depth < L = {L} → thử hành động "
                    f"{t['action']}.\nGọi đệ quy dls({short(t['next'])}, depth={d + 1}).")
+        if ids:
+            prev = run["trace"][self.ti - 1] if self.ti else None
+            if d == 0 and (prev is None or prev["limit"] != L):
+                txt = f"Lần lặp mới của IDS: chạy lại DLS từ gốc với L = {L}.\n" + txt
+            if t["result"] == "success":
+                txt += f"\nIDS dừng ở L = {L}: lời giải ít bước nhất."
         if self.ti == n and not run["found"]:
-            txt += ("\nKết thúc: Cutoff – có nhánh bị cắt ở độ sâu L, tăng L để tìm tiếp."
-                    if run["status"] == "Cutoff" else
-                    "\nKết thúc: Failure – đã thử hết mọi nhánh, không có goal.")
+            if ids:
+                txt += (f"\nKết thúc: đã tăng tới L = {run['final_limit']} vẫn Cutoff."
+                        if run["status"] == "Cutoff" else
+                        "\nKết thúc: Failure – đã thử hết mọi nhánh, không có goal.")
+            else:
+                txt += ("\nKết thúc: Cutoff – có nhánh bị cắt ở độ sâu L, tăng L để tìm tiếp."
+                        if run["status"] == "Cutoff" else
+                        "\nKết thúc: Failure – đã thử hết mọi nhánh, không có goal.")
         self.explain.config(text=txt)
         self._select_row()
 
     def _update(self):
         """Vẽ lại canvas, lời giải thích và chọn dòng tương ứng trong bảng."""
         run = self.run
-        if run.get("kind") == "dls":
+        if run.get("kind") in ("dls", "ids"):
             self._update_dls()
             return
+        informed = run.get("kind") == "informed"
         trace = run["trace"]
         n = len(trace) - 1
         t = trace[self.ti]
@@ -319,10 +380,16 @@ class TraceTab:
         if t["node"] is None:
             txt = (f"Khởi tạo: frontier = [{short(run['start'])}], explored = [ ].\n"
                    f"Mục tiêu G = {short(run['goal'])}.")
+            if informed:
+                txt += (f"  h(S) = {t['h']} ô sai vị trí"
+                        + ("." if run["algo"] == "Greedy" else f", f(S) = 0 + {t['h']} = {t['f']}."))
             if run["found"] and len(run["path"]) == 1:
                 txt += "  S đã trùng G → không cần tìm."
         else:
-            take = f"Lấy {short(t['node'])} (g = {fmt(t['cost'])}) ở {info.get('take', '?')}"
+            val = f"g = {fmt(t['cost'])}"
+            if informed:
+                val += f", h = {t['h']}, f = {t['f']}"
+            take = f"Lấy {short(t['node'])} ({val}) ở {info.get('take', '?')}"
             done = (f"lời giải {fmt(len(run['acts']))} bước, chi phí {fmt(run['cost'])}."
                     if run["found"] else "")
             if t["goal"] and not t["children"]:
@@ -331,7 +398,8 @@ class TraceTab:
                 self._select_row()
                 return
             txt = f"{take} → explored ({fmt(t['explored_size'])} node).\n"
-            parts = [f"{a} (g={c}): {STATUS_STYLE[st][0]}" for a, _, st, c in t["children"]]
+            parts = [f"{a} (g={c}" + (f", h={hf[0]}, f={hf[1]}" if hf else "") + f"): "
+                     f"{STATUS_STYLE[st][0]}" for a, _, st, c, *hf in t["children"]]
             txt += ("  ·  ".join(parts) if parts else "Không sinh được node con") + "\n"
             if t["goal"]:
                 txt += f"Tìm thấy GOAL → dừng, {done}"

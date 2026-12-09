@@ -7,12 +7,13 @@ class Node:
 
 
 class Problem:
-    def __init__(self, initial_state, goal_condition, actions, result, step_cost=None):
+    def __init__(self, initial_state, goal_condition, actions, result, step_cost=None, h=None):
         self.initial_state = initial_state
         self.goal_condition = goal_condition
         self.actions = actions
         self.result = result
         self.step_cost = step_cost or (lambda state, action: 1)
+        self.h = h or (lambda state: 0)         # hàm heuristic h(n) – dùng cho A* và Greedy
 
     def is_goal(self, state):
         if state == self.goal_condition:

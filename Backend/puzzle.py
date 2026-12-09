@@ -28,6 +28,12 @@ def step_cost(state, action):
     return COSTS[action]
 
 
+def misplaced(state, goal):
+    """Heuristic h(n): số ô (không tính ô trống) nằm sai vị trí so với goal.
+    Mỗi ô sai cần ít nhất 1 bước, mỗi bước tốn ít nhất 1 → h không vượt quá chi phí thật."""
+    return sum(1 for a, b in zip(state, goal) if a != 0 and a != b)
+
+
 def solvable(s, g):
     def inversions(t):
         t = [x for x in t if x != 0]

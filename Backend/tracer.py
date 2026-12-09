@@ -8,16 +8,18 @@ class SearchTracer:
         self.total = 0
         self._pending = None
 
-    def start(self, state):
+    def start(self, state, **extra):
+        """extra: thông tin thêm của trạng thái đầu (vd A*: h=..., f=...)."""
         self.entries.append({"i": 0, "node": None, "children": [], "frontier_size": 1,
                              "explored_size": 0, "goal": False, "next_up": [state],
-                             "cost": 0})
+                             "cost": 0, **extra})
 
-    def record(self, node, children, frontier_size, explored_size, peek, goal=False, cost=0):
+    def record(self, node, children, frontier_size, explored_size, peek, goal=False, cost=0,
+               **extra):
         self.total += 1
         entry = {"i": self.total, "node": node, "children": children,
                  "frontier_size": frontier_size, "explored_size": explored_size,
-                 "goal": goal, "cost": cost}
+                 "goal": goal, "cost": cost, **extra}
         if self.total <= self.limit or goal:
             entry["next_up"] = peek()
             self.entries.append(entry)

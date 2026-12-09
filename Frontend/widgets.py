@@ -75,22 +75,27 @@ class Kit:
 
 
 class Segmented(tk.Frame):
-    """Nhóm nút chọn 1 trong nhiều (kiểu iOS): nền xám, lựa chọn đang bật nổi lên màu trắng."""
+    """Nhóm nút chọn 1 trong nhiều (kiểu iOS): nền xám, lựa chọn đang bật nổi lên màu trắng.
+    per_row: số nút tối đa trên một hàng (nhiều thuật toán thì tự xuống hàng)."""
 
-    def __init__(self, parent, kit, options, command=None):
+    def __init__(self, parent, kit, options, command=None, per_row=None):
         P = kit.px
         super().__init__(parent, bg=C["btn"], padx=P(3), pady=P(3))
         self.command = command
         self.value = options[0]
         self.enabled = True
         self.items = {}
-        for i, opt in enumerate(options):
-            lb = tk.Label(self, text=opt, bg=C["btn"], fg=C["muted"], font=(FONT_BOLD, 10),
-                          pady=P(6), cursor="hand2")
-            lb.grid(row=0, column=i, sticky="ew", padx=(0 if i == 0 else P(3), 0))
-            self.columnconfigure(i, weight=1, uniform="seg")
-            lb.bind("<Button-1>", lambda e, o=opt: self._click(o))
-            self.items[opt] = lb
+        per_row = per_row or len(options)
+        for r in range(0, len(options), per_row):
+            line = tk.Frame(self, bg=C["btn"])
+            line.pack(fill="x", pady=(0 if r == 0 else P(3), 0))
+            for i, opt in enumerate(options[r:r + per_row]):
+                lb = tk.Label(line, text=opt, bg=C["btn"], fg=C["muted"], font=(FONT_BOLD, 10),
+                              pady=P(6), cursor="hand2")
+                lb.grid(row=0, column=i, sticky="ew", padx=(0 if i == 0 else P(3), 0))
+                line.columnconfigure(i, weight=1, uniform="seg")
+                lb.bind("<Button-1>", lambda e, o=opt: self._click(o))
+                self.items[opt] = lb
         self.set(self.value)
 
     def _click(self, opt):
@@ -120,8 +125,9 @@ class Metric(tk.Frame):
         tk.Label(self, text=caption, bg=C["panel"], fg=C["muted"], font=(FONT, 8),
                  anchor="w").pack(fill="x")
 
-    def set(self, text, color=None):
-        self.value.config(text=text, fg=color or C["text"])
+    def set(self, text, color=None, size=14):
+        """size: cỡ chữ của giá trị (chữ dài như "Greedy" dùng cỡ nhỏ hơn cho vừa cột)."""
+        self.value.config(text=text, fg=color or C["text"], font=(FONT_BOLD, size))
 
 
 class Slider(tk.Canvas):

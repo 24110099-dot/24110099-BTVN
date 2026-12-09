@@ -38,11 +38,13 @@ THEMES = {
 
 # Màu riêng của từng thuật toán (chỉ dùng cho chấm màu / chữ nhỏ)
 ALGO_COLORS = {
-    "light": {"BFS": "#2563eb", "DFS": "#db2777", "UCS": "#7c3aed", "DLS": "#0d9488"},
-    "dark": {"BFS": "#60a5fa", "DFS": "#f472b6", "UCS": "#a78bfa", "DLS": "#2dd4bf"},
+    "light": {"BFS": "#2563eb", "DFS": "#db2777", "UCS": "#7c3aed", "DLS": "#0d9488",
+              "IDS": "#65a30d", "Greedy": "#ea580c", "A*": "#e11d48"},
+    "dark": {"BFS": "#60a5fa", "DFS": "#f472b6", "UCS": "#a78bfa", "DLS": "#2dd4bf",
+             "IDS": "#a3e635", "Greedy": "#fb923c", "A*": "#fb7185"},
 }
 
-# Màu của các kết quả khi sinh node con (BFS/DFS/UCS) và của từng dòng vết DLS
+# Màu của các kết quả khi sinh node con (BFS/DFS/UCS/Greedy/A*) và của từng dòng vết DLS/IDS
 STATUS_COLORS = {
     "light": {"add": "#2563eb", "goal": "#16a34a", "replace": "#d97706", "explored": "#a1a1aa",
               "frontier": "#a1a1aa",
@@ -54,10 +56,10 @@ STATUS_COLORS = {
 STATUS_TEXT = {
     "add": "thêm vào frontier",
     "goal": "GOAL",
-    "replace": "thay node cũ (g nhỏ hơn)",
+    "replace": "thay node cũ (tốt hơn)",
     "explored": "đã explored",
     "frontier": "đã trong frontier",
-    # DLS – giống cột Result trong bảng của BTTL Buổi 7
+    # DLS / IDS – giống cột Result trong bảng của BTTL Buổi 7
     "call": "Gọi đệ quy",
     "cutoff": "Cutoff",
     "success": "Success",
@@ -127,7 +129,9 @@ def algo_label(run):
 
 
 def not_found_text(run):
-    """Lý do không có lời giải: DLS phân biệt Cutoff (bị cắt ở độ sâu L) và Failure."""
+    """Lý do không có lời giải: DLS/IDS phân biệt Cutoff (bị cắt ở độ sâu L) và Failure."""
+    if run.get("status") == "Cutoff" and run.get("kind") == "ids":
+        return f"Cutoff – đã tăng tới L = {run['final_limit']} vẫn chưa thấy goal"
     if run.get("status") == "Cutoff":
         return f"Cutoff – không tìm thấy trong giới hạn L = {run['limit']}"
     return "Không tìm thấy goal"

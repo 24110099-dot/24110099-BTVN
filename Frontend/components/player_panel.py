@@ -110,7 +110,7 @@ class PlayerPanel:
         self.path = run["path"] if run["found"] else [run["start"]]
         self.acts = run["acts"]
         self.cur = 0
-        self.m_algo.set(a, algo_color(a))
+        self.m_algo.set(a, algo_color(a), size=14 if len(a) <= 4 else 12)
         if run["found"]:
             self.m_steps.set(fmt(len(self.acts)))
             self.m_cost.set(fmt(run["cost"]))
@@ -139,9 +139,11 @@ class PlayerPanel:
         n = len(self.path) - 1
         if not self.run["found"]:
             self.step_info.config(text=not_found_text(self.run), fg=C["danger"])
-            if self.run.get("status") == "Cutoff":
+            if self.run.get("status") == "Cutoff" and self.run.get("kind") == "ids":
+                self.step_sub.config(text="IDS đã tăng L tới mức tối đa mà vẫn bị cắt")
+            elif self.run.get("status") == "Cutoff":
                 self.step_sub.config(text="Có nhánh bị cắt ở độ sâu L → tăng L rồi giải lại")
-            elif self.run.get("kind") == "dls":
+            elif self.run.get("kind") in ("dls", "ids"):
                 self.step_sub.config(text="Failure: đã thử hết mọi nhánh trong giới hạn")
             else:
                 self.step_sub.config(text="")

@@ -210,27 +210,33 @@ class PuzzleApp:
         self._set_busy(True)
         self._job = None
         self._stop.clear()
+        # So sánh nhiều thuật toán: chạy DLS/IDS (có thể rất lâu) sau cùng, để nếu bấm Dừng
+        # thì các thuật toán khác đã có kết quả
+        algos = sorted(algos, key=lambda a: bool(ALGO_INFO[a].get("cancellable")))
         self._algos = [f"{a} (L={L})" if ALGO_INFO[a].get("uses_limit") else a for a in algos]
+        self._current = self._algos[0]
         self._t0 = time.perf_counter()
         threading.Thread(target=self._worker, args=(S, G, algos, L), daemon=True).start()
         self.root.after(50, self._poll)
 
     def stop(self):
-        """Nút “Dừng”: DLS kiểm tra cờ này trong lúc chạy và dừng ngay."""
+        """Nút “Dừng”: DLS/IDS kiểm tra cờ này trong lúc chạy và dừng ngay. Kết quả của các
+        thuật toán đã chạy xong (khi So sánh tất cả) vẫn được giữ lại."""
         if self._busy:
             self._stop.set()
             self.set_status("Đang dừng...", "danger")
 
     def _worker(self, S, G, algos, L):
+        runs = []
         try:
-            runs = []
-            for a in algos:
+            for a, label in zip(algos, self._algos):
+                self._current = label
                 if self._stop.is_set():
                     raise SearchCancelled()
                 runs.append(solve(S, G, a, depth_limit=L, stop=self._stop))
-            self._job = ("stop", None) if self._stop.is_set() else ("ok", runs)
+            self._job = ("ok", runs)
         except SearchCancelled:
-            self._job = ("stop", None)
+            self._job = ("stop", runs)   # giữ kết quả của các thuật toán đã chạy xong
         except Exception as ex:          # hiện lỗi thay vì treo giao diện
             self._job = ("err", ex)
 
@@ -245,14 +251,15 @@ class PuzzleApp:
         if self._job is None:
             if not self._stop.is_set():
                 sec = time.perf_counter() - self._t0
-                self.set_status(f"Đang giải bằng {', '.join(self._algos)}...  {sec:.1f} s"
+                more = f" ({self._algos.index(self._current) + 1}/{len(self._algos)})"                     if len(self._algos) > 1 else ""
+                self.set_status(f"Đang giải bằng {self._current}{more}...  {sec:.1f} s"
                                 "  ·  bấm Dừng để huỷ", "accent")
             self.root.after(50, self._poll)
             return
         (kind, data), self._job = self._job, None
         self._set_busy(False)
-        if kind == "stop":
-            self.set_status("Đã dừng – không lưu kết quả lần giải này.", "danger")
+        if kind == "stop" and not data:
+            self.set_status(f"Đã dừng {self._current} – không lưu kết quả lần giải này.", "danger")
             return
         if kind == "err":
             self.set_status(f"Lỗi: {data}", "danger")
@@ -273,7 +280,18 @@ class PuzzleApp:
             if show is None or run["algo"] == self.inputs.selected_algo():
                 show = iid
         ok = all(r["found"] for r in data)
-        self.set_status("Đã giải xong  ·  " + "   |   ".join(msgs), "go" if ok else "danger")
+        if len(data) > 2:
+            # nhiều thuật toán: dòng trạng thái ngắn gọn (chi tiết ở tab So sánh), tránh kéo
+            # rộng cửa sổ
+            miss = [algo_label(r) for r in data if not r["found"]]
+            msgs = [f"{len(data) - len(miss)}/{len(data)} thuật toán tìm thấy lời giải"
+                    + (f" (không thấy: {', '.join(miss)})" if miss else "")
+                    + "  ·  xem tab So sánh"]
+        if kind == "stop":
+            self.set_status(f"Đã dừng {self._current}  ·  giữ kết quả: "
+                            + "   |   ".join(msgs), "danger")
+        else:
+            self.set_status("Đã giải xong  ·  " + "   |   ".join(msgs), "go" if ok else "danger")
         self.load_run(self.history[int(show)])
         self.compare.select(show)
         if len(data) > 1:

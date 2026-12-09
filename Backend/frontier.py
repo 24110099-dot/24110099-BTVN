@@ -49,7 +49,11 @@ def peek_back(stack, k=3):
 
 
 class PriorityQueue:
-    def __init__(self):
+    """Hàng đợi ưu tiên: lấy node có key(node) nhỏ nhất (mặc định key = g = path_cost).
+    UCS dùng g, A* dùng f = g + h, Greedy dùng f = h."""
+
+    def __init__(self, key=lambda node: node.path_cost):
+        self.key = key
         self.heap = []
         self.nodes = {}
         self.tie = count()
@@ -61,7 +65,7 @@ class PriorityQueue:
         return not self.nodes
 
     def enqueue(self, node):
-        entry = [node.path_cost, next(self.tie), node]
+        entry = [self.key(node), next(self.tie), node]
         self.nodes[node.state] = entry
         heapq.heappush(self.heap, entry)
 

@@ -1,4 +1,5 @@
-"""Cột trái: nhập trạng thái S, G, chọn thuật toán (BFS / DFS / UCS / DLS) và giới hạn độ sâu L."""
+"""Cột trái: nhập trạng thái S, G, chọn thuật toán (BFS / DFS / UCS / DLS / IDS / Greedy / A*)
+và giới hạn độ sâu L (chỉ DLS)."""
 import random
 import tkinter as tk
 
@@ -60,7 +61,8 @@ class InputPanel:
 
         # --- thuật toán + nút giải
         K.caption(card, "Thuật toán").pack(anchor="w")
-        self.seg = Segmented(card, K, list(ALGO_INFO), command=lambda a: self._update_limit_hint())
+        self.seg = Segmented(card, K, list(ALGO_INFO), command=lambda a: self._update_limit_hint(),
+                             per_row=4)
         self.seg.pack(fill="x", pady=(P(6), P(12)))
 
         # --- giới hạn độ sâu L (DLS): nút − [ô nhập] +
@@ -86,7 +88,7 @@ class InputPanel:
         self.btn_solve = K.button(card, "Giải", self._solve_or_stop,
                                   kind="primary", size=11, pady=P(9))
         self.btn_solve.pack(fill="x")
-        label = "tất cả (" + ", ".join(ALGO_INFO) + ")" if len(ALGO_INFO) > 3 \
+        label = f"tất cả ({len(ALGO_INFO)} thuật toán)" if len(ALGO_INFO) > 3 \
             else " và ".join(ALGO_INFO)
         self.btn_all = K.button(card, "So sánh " + label,
                                 lambda: self.on_solve_all(list(ALGO_INFO)), pady=P(8))
@@ -111,15 +113,26 @@ class InputPanel:
         self.set_limit(max(0, min(MAX_LIMIT, (DEFAULT_LIMIT if cur is None else cur) + d)))
 
     def _update_limit_hint(self):
-        """Chú thích dưới ô L: báo lỗi nhập, hoặc cảnh báo L lớn chạy lâu."""
+        """Chú thích dưới ô L: báo lỗi nhập, cảnh báo L lớn chạy lâu, hoặc giải thích thuật
+        toán đang chọn (IDS tự tăng L, Greedy/A* dùng heuristic h)."""
         if not hasattr(self, "lim_hint"):
             return
         L = self.limit()
-        on = self.seg.get() in LIMITED
+        algo = self.seg.get()
+        on = algo in LIMITED
+        key = ALGO_INFO[algo].get("key")
         self.lim_cap.config(fg=C["text"] if on else C["muted"])
         self.ent_limit.config(highlightbackground=C["danger"] if L is None else C["line"])
         if L is None:
             txt, color = f"L phải là số nguyên từ 0 đến {MAX_LIMIT}.", C["danger"]
+        elif algo == "IDS":
+            txt, color = ("IDS không dùng ô L: tự chạy DLS với L = 0, 1, 2, … tới khi tìm thấy. "
+                          "Không chống lặp nên lời giải dài (> ~14 bước) chạy rất lâu – bấm "
+                          "Dừng để huỷ."), C["cur"]
+        elif key:
+            txt, color = ("h(n) = số ô sai vị trí so với G (không tính ô trống), "
+                          + ("f(n) = g(n) + h(n)." if key == "f" else "f(n) = h(n)."),
+                          C["subtle"])
         elif L >= 13:
             txt, color = ("DLS đệ quy không chống lặp, số node tăng ~3 lần mỗi mức: L ≥ 13 "
                           "có thể chạy rất lâu (bấm Dừng để huỷ)."), C["cur"]
