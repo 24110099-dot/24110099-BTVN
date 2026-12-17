@@ -39,27 +39,35 @@ THEMES = {
 # Màu riêng của từng thuật toán (chỉ dùng cho chấm màu / chữ nhỏ)
 ALGO_COLORS = {
     "light": {"BFS": "#2563eb", "DFS": "#db2777", "UCS": "#7c3aed", "DLS": "#0d9488",
-              "IDS": "#65a30d", "Greedy": "#ea580c", "A*": "#e11d48"},
+              "IDS": "#65a30d", "Greedy": "#ea580c", "A*": "#e11d48", "RBFS": "#08799b",
+              "Local Beam": "#047857", "AND-OR": "#a21caf"},
     "dark": {"BFS": "#60a5fa", "DFS": "#f472b6", "UCS": "#a78bfa", "DLS": "#2dd4bf",
-             "IDS": "#a3e635", "Greedy": "#fb923c", "A*": "#fb7185"},
+             "IDS": "#a3e635", "Greedy": "#fb923c", "A*": "#fb7185", "RBFS": "#67e8f9",
+             "Local Beam": "#34d399", "AND-OR": "#e879f9"},
 }
 
 # Màu của các kết quả khi sinh node con (BFS/DFS/UCS/Greedy/A*) và của từng dòng vết DLS/IDS
 STATUS_COLORS = {
     "light": {"add": "#2563eb", "goal": "#16a34a", "replace": "#d97706", "explored": "#a1a1aa",
+              "keep": "#047857", "drop": "#71717a", "outcome": "#a21caf",
               "frontier": "#a1a1aa",
-              "call": "#2563eb", "cutoff": "#d97706", "success": "#16a34a"},
+              "other": "#64748b", "call": "#2563eb", "cutoff": "#d97706", "success": "#16a34a"},
     "dark": {"add": "#60a5fa", "goal": "#22c55e", "replace": "#f59e0b", "explored": "#71717a",
+             "keep": "#34d399", "drop": "#a1a1aa", "outcome": "#e879f9",
              "frontier": "#71717a",
-             "call": "#60a5fa", "cutoff": "#f59e0b", "success": "#22c55e"},
+             "other": "#94a3b8", "call": "#60a5fa", "cutoff": "#f59e0b", "success": "#22c55e"},
 }
 STATUS_TEXT = {
+    "keep": "Giữ lại",
+    "drop": "Loại",
+    "outcome": "Kết quả",
     "add": "thêm vào frontier",
     "goal": "GOAL",
     "replace": "thay node cũ (tốt hơn)",
     "explored": "đã explored",
     "frontier": "đã trong frontier",
     # DLS / IDS – giống cột Result trong bảng của BTTL Buổi 7
+    "other": "Nhánh khác",
     "call": "Gọi đệ quy",
     "cutoff": "Cutoff",
     "success": "Success",
@@ -105,6 +113,15 @@ ACTION_VI = {
     "Left": "ô trống sang trái", "Right": "ô trống sang phải",
 }
 
+AND_OR_EVENTS = {
+    "try": "OR thử",
+    "accept": "AND đạt",
+    "reject": "AND loại",
+    "goal": "Đích",
+    "cycle": "Lặp",
+    "cutoff": "Cắt",
+}
+
 FONT = "Segoe UI"
 FONT_BOLD = "Segoe UI Semibold"
 MONO = "Consolas"
@@ -124,12 +141,24 @@ def fmt(n):
 
 
 def algo_label(run):
-    """Tên thuật toán của một lần chạy, DLS kèm giới hạn độ sâu: 'DLS (L=5)'."""
+    """Tên thuật toán và tham số phân biệt các lần chạy."""
+    if run["kind"] == "beam":
+        return f"Beam (k={run['k']})"
+    if run["kind"] == "ids":
+        return f"IDS (L≤{run['max_depth']})"
+    if run["kind"] == "and_or":
+        mode = " trượt" if run["slippery"] else ""
+        return f"AND-OR{mode} ({run['max_depth']})"
     return f"{run['algo']} (L={run['limit']})" if run.get("limit") is not None else run["algo"]
 
 
 def not_found_text(run):
     """Lý do không có lời giải: DLS/IDS phân biệt Cutoff (bị cắt ở độ sâu L) và Failure."""
+    if run["kind"] == "beam":
+        return (f"Hết {run['max_steps']} vòng" if run["status"] == "Cutoff"
+                else "Hết ứng viên, thử tăng k")
+    if run["kind"] == "and_or":
+        return f"Chưa có kế hoạch trong {run['max_depth']} bước"
     if run.get("status") == "Cutoff" and run.get("kind") == "ids":
         return f"Cutoff – đã tăng tới L = {run['final_limit']} vẫn chưa thấy goal"
     if run.get("status") == "Cutoff":

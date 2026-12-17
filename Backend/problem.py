@@ -13,7 +13,7 @@ class Problem:
         self.actions = actions
         self.result = result
         self.step_cost = step_cost or (lambda state, action: 1)
-        self.h = h or (lambda state: 0)         # hàm heuristic h(n) – dùng cho A* và Greedy
+        self.h = h or (lambda state: 0)         # hàm heuristic h(n) – dùng cho A*, Greedy và RBFS
 
     def is_goal(self, state):
         if state == self.goal_condition:

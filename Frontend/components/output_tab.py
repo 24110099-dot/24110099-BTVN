@@ -4,7 +4,7 @@ from tkinter import ttk
 
 from Backend import short, state_to_text
 
-from ..theme import C, CONSOLE, MONO, algo_color, fmt, fmt_ms
+from ..theme import C, CONSOLE, MONO, AND_OR_EVENTS, algo_color, fmt, fmt_ms, not_found_text
 
 
 def _ellipsis(items, head=20, tail=5, sep=" → "):
@@ -73,6 +73,10 @@ def console_lines(run):
              (f"Thuật toán: {a}", "in")]
     if run.get("kind") in ("dls", "ids"):
         return lines + dls_console_lines(run)
+    if run["kind"] in ("beam", "and_or"):
+        return lines + planning_console_lines(run)
+    if run.get("kind") == "rbfs":
+        return lines + rbfs_console_lines(run)
     if run.get("kind") == "informed":
         return lines + informed_console_lines(run)
     lines.append((f"===== {a} =====", a))
@@ -99,6 +103,80 @@ def console_lines(run):
     return lines
 
 
+def _plan_lines(plan, prefix=""):
+    if not plan:
+        yield (prefix + "Đạt đích", "ok")
+        return
+    action, branches = plan
+    if len(branches) == 1:
+        state, branch = next(iter(branches.items()))
+        yield (f"{prefix}{action} → {short(state)}", "ok")
+        yield from _plan_lines(branch, prefix)
+        return
+    yield (prefix + "Thực hiện " + action, "ok")
+    for distance, (state, branch) in enumerate(branches.items(), 1):
+        yield (f"{prefix}  Nếu đi {distance} ô → {short(state)}", None)
+        yield from _plan_lines(branch, prefix + "    ")
+
+
+def planning_console_lines(run):
+    beam = run["kind"] == "beam"
+    if beam:
+        title = f"Local Beam Search | k={run['k']} | h = Manhattan"
+    else:
+        mode = "Trượt 1–2 ô" if run["slippery"] else "Tất định"
+        title = f"AND-OR Search | {mode} | L tối đa = {run['max_depth']}"
+    lines = [(title, run["algo"])]
+    prev = 0
+    for t in run["trace"]:
+        if t["i"] > prev + 1:
+            lines.append((f"... bỏ qua {fmt(t['i'] - prev - 1)} dòng ...", "in"))
+        prev = t["i"]
+        if beam:
+            row = f"Vòng {t['step']} | {short(t['node'])} h={t['h']} g={t['cost']}"
+            kept = [f"{c[0]} → {short(c[1])} (h={c[4]})" for c in t["children"] if c[2] == "keep"]
+            lines.append((row + (" | GOAL" if t["goal"] else ""), "ok" if t["goal"] else None))
+            if kept:
+                lines.append(("  Giữ: " + ", ".join(kept), "in"))
+        else:
+            row = (f"L={t['limit']} d={t['depth']} | {short(t['node'])} | "
+                   f"{AND_OR_EVENTS[t['event']]} {t['action'] or ''}")
+            lines.append((row, "ok" if t["event"] in ("accept", "goal") else None))
+            if t["event"] == "try":
+                lines.append(("  AND: " + ", ".join(short(c[1]) for c in t["children"]), "in"))
+    if not beam and run["found"]:
+        lines.append((f"Kế hoạch ở độ sâu {run['final_limit']}", "AND-OR"))
+        lines.extend(_plan_lines(run["plan"]))
+        if run["slippery"]:
+            lines.append(("Phát lại và tính chi phí cho nhánh luôn đi 1 ô.", "in"))
+    return lines + informed_summary(run)
+
+
+def rbfs_console_lines(run):
+    lines = [("===== RBFS · Recursive Best-First Search =====", "RBFS")]
+    prev = 0
+    for t in run["trace"]:
+        if t["i"] > prev + 1:
+            lines.append((f"... bỏ qua {fmt(t['i'] - prev - 1)} dòng vết ...", "in"))
+        prev = t["i"]
+        head = (f"{prev} {short(t['node'])} g={t['cost']} h={t['h']} f={t['f']}"
+                f" | f_limit: {t['f_limit']}")
+        if t["goal"]:
+            lines.append((head + " | GOAL", "ok"))
+            continue
+        children = t["children"]
+        states = ", ".join(f"{short(c[1])}({c[-1]})" for c in children)
+        lines.append((head + " | Con: " + (states or "∅"), None))
+        if t["event"] == "backtrack":
+            value = children[0][-1] if children else "∞"
+            lines.append((f"   Quay lui, trả về f={value}", "warn"))
+        else:
+            alt = t["alternative"]
+            lines.append((f"   Best: {short(children[0][1])} | Alt: {alt}"
+                          f" | f_limit mới: {min(t['f_limit'], alt)}", "in"))
+    return lines + informed_summary(run)
+
+
 def informed_console_lines(run):
     """Output của Greedy / A* giống notebook: mỗi dòng là số thứ tự, node lấy ra kèm giá trị
     đánh giá (A*: f, Greedy: h) | F: các node sắp lấy | E: số node đã explored;
@@ -118,6 +196,11 @@ def informed_console_lines(run):
         lines.append((f"{t['i'] - 1} ({short(t['node'])}) {val} | F: {fmt(t['frontier_size'])} node"
                       + (f" [sắp lấy: {nxt}]" if nxt else "")
                       + f" | E: {fmt(t['explored_size'])} node", "ok" if t["goal"] else None))
+    return lines + informed_summary(run)
+
+
+def informed_summary(run):
+    lines = []
     if run["found"]:
         if len(run["path"]) == 1:
             lines.append(("(Trạng thái đầu đã là goal)", "in"))
@@ -127,8 +210,10 @@ def informed_console_lines(run):
         lines.append(("Đường đi: " + _ellipsis([short(s) for s in run["path"]], 8, 2), "ok"))
         lines.append((f"Số bước: {fmt(len(run['acts']))}", "ok"))
     else:
-        lines.append(("Không tìm thấy lời giải", "err"))
-    lines.append((f"Frontier max: {fmt(run['max_frontier'])} · Thời gian: {fmt_ms(run['ms'])}",
+        lines.append((not_found_text(run), "err"))
+    metric = {"beam": "Chùm lớn nhất", "and_or": "Số nút trên nhánh dài nhất"}.get(
+        run["kind"], "Frontier max")
+    lines.append((f"{metric}: {fmt(run['max_frontier'])} · Thời gian: {fmt_ms(run['ms'])}",
                   "in"))
     return lines
 
@@ -136,7 +221,7 @@ def informed_console_lines(run):
 def dls_console_lines(run):
     """Output của DLS / IDS: tiêu đề + bảng vết + 'Kết quả: ...' như BTTL Buổi 7, rồi lời giải."""
     ids = run.get("kind") == "ids"
-    title = "IDS | L = 0, 1, 2, ..." if ids else f"DLS | limit = {run['limit']}"
+    title = f"IDS | L từ 0 đến {run['max_depth']}" if ids else f"DLS | limit = {run['limit']}"
     lines = [(f"=== 8-puzzle | {title} ===", run["algo"])]
     lines += dls_table(run)
     tag = {"Success": "ok", "Cutoff": "warn"}.get(run["status"], "err")
@@ -178,7 +263,9 @@ class OutputTab:
                             padx=P(10), pady=P(8), highlightthickness=0,
                             insertbackground=CONSOLE["fg"], selectbackground="#334155")
         sb = ttk.Scrollbar(box, orient="vertical", command=self.text.yview)
-        self.text.configure(yscrollcommand=sb.set)
+        horizontal = ttk.Scrollbar(box, orient="horizontal", command=self.text.xview)
+        horizontal.pack(side="bottom", fill="x")
+        self.text.configure(yscrollcommand=sb.set, xscrollcommand=horizontal.set)
         self.text.pack(side="left", fill="both", expand=True)
         sb.pack(side="right", fill="y")
         for tag in ("ok", "err", "muted", "warn"):

@@ -2,9 +2,9 @@
 import threading
 import time
 import tkinter as tk
-from tkinter import ttk, messagebox
+from tkinter import ttk, messagebox, simpledialog
 
-from Backend import ALGO_INFO, MAX_LIMIT, SearchCancelled, solve, solvable, parse_state
+from Backend import ALGO_INFO, SearchCancelled, solve, solvable, parse_state
 
 from .components import InputPanel, PlayerPanel, StepsTab, TraceTab, OutputTab, CompareTab
 from .theme import (C, FONT, FONT_BOLD, DEFAULT_S, fmt, fmt_ms, apply_theme, current_theme,
@@ -130,7 +130,9 @@ class PuzzleApp:
         idx = next((i for i, r in enumerate(self.history) if r is self.run), None)
         return {"history": list(self.history), "s": self.inputs.var_s.get(),
                 "g": self.inputs.var_g.get(), "algo": self.inputs.selected_algo(),
-                "limit": self.inputs.var_limit.get(),
+                "ids_depth": self.inputs.var_ids.get(), "limit": self.inputs.var_limit.get(),
+                "width": self.inputs.var_width.get(), "depth": self.inputs.var_depth.get(),
+                "slippery": self.inputs.var_slippery.get(),
                 "run": idx, "cur": self.player.cur, "speed": self.player.speed.get(),
                 "tab": self.tabs.current, "status": self._status}
 
@@ -138,6 +140,10 @@ class PuzzleApp:
         self.inputs.var_s.set(st["s"])
         self.inputs.var_g.set(st["g"])
         self.inputs.set_limit(st["limit"])
+        self.inputs.var_ids.set(st["ids_depth"])
+        self.inputs.var_width.set(st["width"])
+        self.inputs.var_depth.set(st["depth"])
+        self.inputs.var_slippery.set(st["slippery"])
         self.inputs.set_algo(st["algo"])
         self.player.speed.set(st["speed"])
         self.player.speed_val.config(text=str(st["speed"]))
@@ -193,10 +199,9 @@ class PuzzleApp:
             messagebox.showwarning("Dữ liệu không hợp lệ",
                                    "Phải nhập đủ 9 số khác nhau từ 0 đến 8 cho cả S và G.")
             return
-        L = self.inputs.limit()
-        if L is None and any(ALGO_INFO[a].get("uses_limit") for a in algos):
-            messagebox.showwarning("Dữ liệu không hợp lệ",
-                                   f"Giới hạn độ sâu L phải là số nguyên từ 0 đến {MAX_LIMIT}.")
+        width = self.inputs.parameter_value("Local Beam")
+        if "Local Beam" in algos and width is None:
+            messagebox.showwarning("Local Beam", "Độ rộng chùm k phải là số nguyên dương.")
             return
         if not solvable(S, G):
             self.set_status("Không tìm thấy lời giải (S và G khác tính chẵn lẻ của số "
@@ -205,38 +210,55 @@ class PuzzleApp:
                                 "Số nghịch thế của S và G khác tính chẵn lẻ nên không thể "
                                 "biến đổi S thành G.")
             return
+        depths = {}
+        for algo, var in self.inputs.depth_vars.items():
+            if algo not in algos:
+                continue
+            depth = self.inputs.parameter_value(algo)
+            if depth is None:
+                depth = simpledialog.askinteger(algo, f"Nhập độ sâu cho {algo} (số nguyên ≥ 0)",
+                                                minvalue=0, parent=self.root)
+                if depth is None:
+                    return
+                var.set(str(depth))
+            depths[algo] = depth
         self.player.pause()
         self.trace.pause()
         self._set_busy(True)
         self._job = None
         self._stop.clear()
-        # So sánh nhiều thuật toán: chạy DLS/IDS (có thể rất lâu) sau cùng, để nếu bấm Dừng
-        # thì các thuật toán khác đã có kết quả
-        algos = sorted(algos, key=lambda a: bool(ALGO_INFO[a].get("cancellable")))
-        self._algos = [f"{a} (L={L})" if ALGO_INFO[a].get("uses_limit") else a for a in algos]
+        # Giữ kết quả các thuật toán chạy nhanh nếu người dùng phải dừng RBFS / IDS.
+        algos = sorted(algos, key=lambda a: (bool(ALGO_INFO[a].get("cancellable")),
+                                             a == "IDS", a == "RBFS"))
+        self._algos = [f"{a} (L={depths[a]})" if a in depths else a for a in algos]
         self._current = self._algos[0]
         self._t0 = time.perf_counter()
-        threading.Thread(target=self._worker, args=(S, G, algos, L), daemon=True).start()
+        options = dict(beam_width=width,
+                       slippery=self.inputs.var_slippery.get())
+        threading.Thread(target=self._worker, args=(S, G, algos, depths, options), daemon=True).start()
         self.root.after(50, self._poll)
 
     def stop(self):
-        """Nút “Dừng”: DLS/IDS kiểm tra cờ này trong lúc chạy và dừng ngay. Kết quả của các
+        """Các thuật toán hỗ trợ dừng kiểm tra cờ này trong lúc chạy. Kết quả của các
         thuật toán đã chạy xong (khi So sánh tất cả) vẫn được giữ lại."""
         if self._busy:
             self._stop.set()
             self.set_status("Đang dừng...", "danger")
 
-    def _worker(self, S, G, algos, L):
+    def _worker(self, S, G, algos, depths, options):
         runs = []
         try:
             for a, label in zip(algos, self._algos):
                 self._current = label
                 if self._stop.is_set():
                     raise SearchCancelled()
-                runs.append(solve(S, G, a, depth_limit=L, stop=self._stop))
+                runs.append(solve(S, G, a, stop=self._stop, depth_limit=depths.get("DLS"),
+                                  max_depth=depths.get(a), **options))
             self._job = ("ok", runs)
         except SearchCancelled:
             self._job = ("stop", runs)   # giữ kết quả của các thuật toán đã chạy xong
+        except RecursionError:
+            self._job = ("err", f"{self._current} vượt giới hạn đệ quy Python. Hãy giảm độ sâu.")
         except Exception as ex:          # hiện lỗi thay vì treo giao diện
             self._job = ("err", ex)
 

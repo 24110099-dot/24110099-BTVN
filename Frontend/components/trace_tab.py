@@ -7,10 +7,19 @@ from tkinter import ttk
 from Backend import ALGO_INFO, short, moved_tile
 
 from ..drawing import board_size, draw_board, round_rect
-from ..theme import C, FONT, FONT_BOLD, STATUS_STYLE, fmt
+from ..theme import C, FONT, FONT_BOLD, STATUS_STYLE, AND_OR_EVENTS, fmt
 
 # Cột của bảng vết: (id, tiêu đề, độ rộng)
 COLUMNS = {
+    "beam": (("i", "#", 40), ("step", "Vòng", 44), ("width", "Chùm", 50),
+             ("node", "Trạng thái", 106), ("g", "g", 38), ("h", "h", 38),
+             ("count", "Con mới", 62), ("kept", "Giữ lại", 56)),
+    "and_or": (("i", "#", 62), ("lim", "L", 30), ("depth", "Sâu", 36),
+               ("node", "Trạng thái", 106), ("action", "Lệnh", 54),
+               ("count", "Kết quả", 60), ("event", "Thao tác", 80)),
+    "rbfs": (("i", "#", 54), ("node", "Node đang xét", 102), ("g", "g", 32),
+             ("h", "h", 32), ("f", "f", 32), ("lim", "f_limit", 55),
+             ("best", "Best f", 48), ("event", "Thao tác", 82)),
     "graph": (("i", "#", 46), ("node", "Node đang xét", 112), ("g", "g", 40),
               ("front", "Frontier", 72), ("expl", "Explored", 72), ("new", "Thêm mới", 62)),
     # DLS: giống bảng in ra ở BTTL Buổi 7
@@ -137,7 +146,8 @@ class TraceTab:
         self.note.config(text="")
         self.explain.config(text="BFS/DFS/UCS/Greedy/A*: mỗi lần lặp lấy 1 node khỏi frontier rồi "
                                  "sinh các node con.\nDLS/IDS: mỗi dòng là một bước của hàm đệ quy "
-                                 "dls(node, depth) – Gọi đệ quy, Cutoff hoặc Success.")
+                                 "dls(node, depth). RBFS hiển thị giới hạn f và các lần quay lui.\n"
+                                 "Local Beam hiển thị từng chùm. AND-OR xét các kết quả của mỗi lệnh.")
         self._update_controls()
 
     def load(self, run):
@@ -149,7 +159,7 @@ class TraceTab:
         kind = run.get("kind")
         dls = kind in ("dls", "ids")
         self._set_columns(kind if kind in COLUMNS else "graph")
-        unit = "dòng vết" if dls else "lần lặp"
+        unit = "lần lặp" if kind in ("graph", "informed") else "dòng vết"
         if run["trace_truncated"]:
             self.note.config(text=f"Chỉ lưu vết {fmt(run['trace_limit'])} {unit} đầu + {unit} "
                                   f"cuối (tổng {fmt(run['iterations'])} {unit}).")
@@ -168,6 +178,30 @@ class TraceTab:
             self._update()
             return
         for k, t in enumerate(trace):
+            if kind in ("beam", "and_or"):
+                tag = "goal" if t["goal"] else ""
+                if kind == "beam":
+                    kept = sum(c[2] == "keep" for c in t["children"])
+                    values = (t["i"], t["step"], t["width"], short(t["node"]), t["cost"],
+                              t["h"], len(t["children"]), kept)
+                else:
+                    if t["event"] == "accept":
+                        tag = "goal"
+                    elif t["event"] in ("cutoff", "reject", "cycle"):
+                        tag = "cut"
+                    values = (t["i"], t["limit"], t["depth"], short(t["node"]),
+                              t["action"] or "—", len(t["children"]), AND_OR_EVENTS[t["event"]])
+                self.tree.insert("", "end", iid=str(k), tags=(tag, "odd" if k % 2 else ""),
+                                 values=values)
+                continue
+            if kind == "rbfs":
+                tag = {"goal": "goal", "backtrack": "cut"}.get(t["event"], "")
+                best = t["children"][0][-1] if t["children"] else "—"
+                event = {"goal": "Đích", "backtrack": "Quay lui", "call": "Đệ quy"}[t["event"]]
+                self.tree.insert("", "end", iid=str(k), tags=(tag, "odd" if k % 2 else ""),
+                                 values=(t["i"], short(t["node"]), t["cost"], t["h"],
+                                         t["f"], t["f_limit"], best, event))
+                continue
             last = k == len(trace) - 1
             tag = "init" if k == 0 else ("goal" if t["goal"] else
                                          ("fail" if last and not run["found"] else ""))
@@ -186,7 +220,7 @@ class TraceTab:
         cv = self.canvas
         cv.delete("all")
         goal = self.run["goal"]
-        informed = self.run.get("kind") == "informed"
+        informed = self.run.get("kind") in ("informed", "rbfs")
         x0, y0 = P(6), P(26)
         size = board_size(self.c_cell, self.c_pad)
 
@@ -210,6 +244,9 @@ class TraceTab:
                    fill="", outline=C["cur"], width=P(2))
         draw_board(cv, t["node"], x0, y0, self.c_cell, self.c_pad, P(2), (FONT_BOLD, 13),
                    goal=goal, tag="cur")
+        if self.run["kind"] == "beam":
+            cv.create_text(x0 + size / 2, y0 + size + P(14), fill=C["cur"], font=(FONT_BOLD, 9),
+                           text=f"h = {t['h']}")
         if informed:
             # Greedy / A*: g, h, f của node đang xét ghi ngay dưới bảng (không chồng "Node con")
             cv.create_text(x0 + size / 2, y0 + size + P(14), fill=C["cur"], font=(FONT_BOLD, 9),
@@ -221,7 +258,12 @@ class TraceTab:
             cv.create_text(gx, y0 + size / 2 - P(12), anchor="w", text="★ GOAL",
                            fill=STATUS_STYLE["goal"][1], font=(FONT_BOLD, 16))
             cv.create_text(gx, y0 + size / 2 + P(14), anchor="w", fill=C["muted"],
-                           font=(FONT, 9), text="Node lấy ra là trạng thái đích → dừng")
+                           font=(FONT, 9), text="Đã đến đích trên nhánh này")
+            return
+        if not t["children"] and self.run["kind"] in ("beam", "and_or"):
+            label = "Không có con mới" if self.run["kind"] == "beam" else AND_OR_EVENTS[t["event"]]
+            cv.create_text(x0 + size + P(28), y0 + size / 2, anchor="w", fill=C["muted"],
+                           font=(FONT_BOLD, 12), text=label)
             return
 
         # các node con, viền màu theo kết quả (nét liền: được thêm/thay, nét đứt: bỏ qua)
@@ -232,15 +274,19 @@ class TraceTab:
         mid = yk + ksize / 2
         cv.create_line(x0 + size + P(8), mid, cx0 - P(8), mid, fill=C["subtle"], width=P(2),
                        arrow="last", arrowshape=(P(8), P(10), P(4)))
-        cv.create_text(cx0, P(10), anchor="w", text="Node con", fill=C["muted"],
+        title = f"Kết quả của {t['action']}" if self.run["kind"] == "and_or" else "Node con"
+        cv.create_text(cx0, P(10), anchor="w", text=title, fill=C["muted"],
                        font=(FONT, 9))
         for k, (act, st, status, cost, *hf) in enumerate(t["children"]):
             x = cx0 + k * step
             txt, color = STATUS_STYLE[status]
-            val = _f_text(self.run, *hf) if hf else f"g={cost}"
+            if self.run["kind"] == "beam":
+                val = f"h={hf[0]}"
+            else:
+                val = _f_text(self.run, *hf) if hf else f"g={cost}"
             cv.create_text(x + ksize / 2, y0 + P(4), text=f"{act} · {val}", fill=color,
                            font=(FONT_BOLD, 8))
-            bold = status in ("add", "goal", "replace")
+            bold = status in ("add", "goal", "replace", "call", "keep", "outcome")
             round_rect(cv, x - P(3), yk - P(3), x + ksize + P(3), yk + ksize + P(3), P(8),
                        fill="", outline=color, width=P(2) if bold else 1,
                        dash=() if bold else (3, 2))
@@ -315,13 +361,15 @@ class TraceTab:
         sx, step, r = x0 + P(46), P(11), P(4)
         if L > 20:                      # L lớn: thu hẹp khoảng cách cho vừa khung
             step = P(8)
-        for k in range(L + 1):
-            cx = sx + k * step
+        points = min(L, 31)
+        for i in range(points + 1):
+            k = round(i * L / points) if points else 0
+            cx = sx + i * step
             on = k <= d
             fill = (color if k == d else C["cur"]) if on else ""
             cv.create_oval(cx - r, gy - r, cx + r, gy + r, fill=fill,
                            outline=fill or C["subtle"], width=1)
-        cv.create_text(sx + (L + 1) * step, gy, anchor="w", fill=C["muted"], font=(FONT, 8),
+        cv.create_text(sx + (points + 1) * step, gy, anchor="w", fill=C["muted"], font=(FONT, 8),
                        text=f"{d} / L = {L}")
 
     def _update_dls(self):
@@ -374,6 +422,50 @@ class TraceTab:
         t = trace[self.ti]
         self.lbl.config(text=f"Lần lặp {fmt(t['i'])} / {fmt(run['iterations'])}")
         self._draw(t)
+
+        if run["kind"] in ("beam", "and_or"):
+            self.lbl.config(text=f"Dòng {fmt(t['i'])} / {fmt(run['iterations'])}")
+            if run["kind"] == "beam":
+                txt = (f"Vòng {t['step']} · k = {run['k']} · h là khoảng cách Manhattan.\n"
+                       f"Toàn chùm có {t['candidates']} ứng viên mới, giữ {t['kept']} ứng viên tốt nhất.")
+                if t["goal"]:
+                    txt = f"Tìm thấy G trong chùm ở vòng {t['step']}. Tổng chi phí {t['cost']}."
+                elif self.ti == n:
+                    txt += " " + ("Hết số vòng." if run["status"] == "Cutoff" else "Hết ứng viên.")
+            else:
+                msg = {
+                    "try": f"OR thử {t['action']}. AND cần kế hoạch cho từng kết quả có thể xảy ra.",
+                    "accept": f"Chọn {t['action']} vì mọi kết quả đều có kế hoạch đến G.",
+                    "reject": f"Loại {t['action']} vì có kết quả chưa tìm được kế hoạch.",
+                    "cycle": "Trạng thái lặp trên đường đi hiện tại. Quay lui.",
+                    "cutoff": "Đã tới giới hạn độ sâu của vòng này.",
+                    "goal": "Nhánh này đã đến G và không cần thêm hành động.",
+                }
+                txt = f"L = {t['limit']} · Độ sâu {t['depth']}. " + msg[t["event"]]
+                if self.ti == n:
+                    txt += (" Xem kế hoạch ở Output." if run["found"]
+                            else " Thử tăng độ sâu tối đa.")
+            self.explain.config(text=txt)
+            self._select_row()
+            return
+
+        if run["kind"] == "rbfs":
+            limit = t["f_limit"]
+            if t["goal"]:
+                txt = f"Đã tới G. Tổng chi phí g = {t['cost']}."
+            elif not t["children"] or t["children"][0][-1] == float("inf"):
+                txt = "Không còn nhánh khả thi. Trả về f = ∞."
+            else:
+                action, _, _, _, _, best = t["children"][0]
+                if t["event"] == "backtrack":
+                    txt = f"Best f = {best} > f_limit = {limit}. Quay lui và trả về f = {best}."
+                else:
+                    alt = t["alternative"]
+                    txt = (f"Chọn {action} (f = {best}). Nhánh thay thế có f = {alt}.\n"
+                           f"Giới hạn mới = min({limit}, {alt}) = {min(limit, alt)}.")
+            self.explain.config(text=txt)
+            self._select_row()
+            return
 
         info = ALGO_INFO.get(run["algo"], {})
         nxt = ", ".join(short(s) for s in t["next_up"]) or "∅"

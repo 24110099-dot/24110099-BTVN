@@ -30,7 +30,7 @@ class CompareTab:
         tf.pack(fill="both", expand=True)
         cols = ("algo", "sg", "steps", "cost", "expl", "time")
         heads = ("Thuật toán", "S → G", "Số bước", "Chi phí", "Đã xét", "Thời gian")
-        widths = (84, 146, 54, 56, 58, 58)
+        widths = (116, 146, 54, 56, 58, 58)
         self.tree = ttk.Treeview(tf, columns=cols, show="headings", height=10,
                                  selectmode="browse")
         for c, h, w in zip(cols, heads, widths):
@@ -86,6 +86,8 @@ class CompareTab:
             if r["start"] == run["start"] and r["goal"] == run["goal"]:
                 latest[algo_label(r)] = r
         lines = [f"Cùng S → G ({_code(run['start'])} → {_code(run['goal'])}):"]
+        if any(r.get("slippery") for r in latest.values()):
+            lines.append("AND-OR trượt hiển thị số bước và chi phí của nhánh đi 1 ô.")
         for a, r in latest.items():
             if r["found"]:
                 lines.append(f"• {a}: {fmt(len(r['acts']))} bước · chi phí {fmt(r['cost'])} · "

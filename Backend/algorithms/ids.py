@@ -2,11 +2,12 @@ from ..problem import Node, child_node
 from ..result import make_result, SearchCancelled
 from ..tracer import SearchTracer
 
-MAX_DEPTH = 31
 CUTOFF = "cutoff"
 
 
-def IDS(problem, tracer=None, stop=None, max_depth=MAX_DEPTH):
+def IDS(problem, tracer=None, stop=None, max_depth=None):
+    if type(max_depth) is not int or max_depth < 0:
+        raise ValueError("IDS cần độ sâu tối đa là số nguyên không âm.")
     tracer = tracer or SearchTracer()
     visited = 0
     max_depth_seen = 0
@@ -55,4 +56,4 @@ def IDS(problem, tracer=None, stop=None, max_depth=MAX_DEPTH):
     goal = res if isinstance(res, Node) else None
     status = "Success" if goal else ("Cutoff" if res is CUTOFF else "Failure")
     return make_result("IDS", problem, goal, visited, max_depth_seen, tracer,
-                       kind="ids", status=status, final_limit=limit)
+                       kind="ids", max_depth=max_depth, status=status, final_limit=limit)

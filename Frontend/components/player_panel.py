@@ -110,7 +110,8 @@ class PlayerPanel:
         self.path = run["path"] if run["found"] else [run["start"]]
         self.acts = run["acts"]
         self.cur = 0
-        self.m_algo.set(a, algo_color(a), size=14 if len(a) <= 4 else 12)
+        self.m_algo.set("Beam" if a == "Local Beam" else a, algo_color(a),
+                        size=14 if len(a) <= 4 else 11)
         if run["found"]:
             self.m_steps.set(fmt(len(self.acts)))
             self.m_cost.set(fmt(run["cost"]))
@@ -139,7 +140,9 @@ class PlayerPanel:
         n = len(self.path) - 1
         if not self.run["found"]:
             self.step_info.config(text=not_found_text(self.run), fg=C["danger"])
-            if self.run.get("status") == "Cutoff" and self.run.get("kind") == "ids":
+            if self.run["kind"] == "beam":
+                self.step_sub.config(text="Local Beam có thể bỏ sót đường tới đích.")
+            elif self.run.get("status") == "Cutoff" and self.run.get("kind") == "ids":
                 self.step_sub.config(text="IDS đã tăng L tới mức tối đa mà vẫn bị cắt")
             elif self.run.get("status") == "Cutoff":
                 self.step_sub.config(text="Có nhánh bị cắt ở độ sâu L → tăng L rồi giải lại")
@@ -152,7 +155,8 @@ class PlayerPanel:
             self.step_sub.config(text="")
         elif self.cur == 0:
             self.step_info.config(text=f"Bước 0 / {fmt(n)}  ·  g = 0", fg=C["text"])
-            self.step_sub.config(text="Trạng thái đầu · nhấn Phát hoặc phím →")
+            self.step_sub.config(text="Phát nhánh đi 1 ô · xem cây kế hoạch ở Output"
+                                 if self.run.get("slippery") else "Trạng thái đầu · nhấn Phát hoặc phím →")
         else:
             act = self.acts[self.cur - 1]
             done = self.cur == n

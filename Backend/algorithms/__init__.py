@@ -5,6 +5,9 @@ from .dls import DLS
 from .ids import IDS
 from .greedy import GREEDY_BEST_FIRST_SEARCH
 from .astar import A_STAR_SEARCH
+from .rbfs import RECURSIVE_BEST_FIRST_SEARCH
+from .local_beam import LOCAL_BEAM_SEARCH
+from .and_or import AND_OR_GRAPH_SEARCH
 
 ALGORITHMS = {
     "BFS": BFS,
@@ -14,6 +17,9 @@ ALGORITHMS = {
     "IDS": IDS,
     "Greedy": GREEDY_BEST_FIRST_SEARCH,
     "A*": A_STAR_SEARCH,
+    "RBFS": RECURSIVE_BEST_FIRST_SEARCH,
+    "Local Beam": LOCAL_BEAM_SEARCH,
+    "AND-OR": AND_OR_GRAPH_SEARCH,
 }
 
 ALGO_INFO = {
@@ -53,7 +59,7 @@ ALGO_INFO = {
         "take": "lời gọi đệ quy (DLS với L tăng dần)",
         "cancellable": True,
         "desc": "IDS – Tìm kiếm sâu dần: chạy DLS đệ quy lần lượt với L = 0, 1, 2, ... cho tới "
-                "khi không còn Cutoff → lời giải ít bước nhất như BFS nhưng tốn ít bộ nhớ.",
+                "khi không còn Cutoff hoặc đạt độ sâu tối đa đã chọn.",
     },
     "Greedy": {
         "name": "Tìm kiếm tham lam (Greedy Best-First)",
@@ -70,5 +76,22 @@ ALGO_INFO = {
         "key": "f",
         "desc": "A* – hàng đợi ưu tiên theo f(n) = g(n) + h(n): chi phí đã đi + ước lượng còn lại "
                 "→ chi phí thấp nhất như UCS nhưng xét ít node hơn.",
+    },
+    "RBFS": {
+        "name": "Tìm kiếm tốt nhất đệ quy (Recursive Best-First Search)",
+        "frontier": "các nhánh đang chờ trên ngăn xếp đệ quy",
+        "take": "node con có f nhỏ nhất trong giới hạn",
+        "cancellable": True,
+        "desc": "RBFS chọn con có f nhỏ nhất, quay lui khi vượt giới hạn và cập nhật f của nhánh.",
+    },
+    "Local Beam": {
+        "name": "Local Beam Search",
+        "cancellable": True,
+        "desc": "Mỗi vòng giữ tối đa k trạng thái mới có tổng khoảng cách Manhattan nhỏ nhất.",
+    },
+    "AND-OR": {
+        "name": "AND-OR Graph Search",
+        "cancellable": True,
+        "desc": "OR chọn hành động. AND yêu cầu mọi kết quả của hành động đều có kế hoạch tới G.",
     },
 }

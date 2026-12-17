@@ -2,20 +2,16 @@ from ..problem import Node, child_node
 from ..result import make_result, SearchCancelled
 from ..tracer import SearchTracer
 
-DEFAULT_LIMIT = 5
-MAX_LIMIT = 30
 
-
-def DLS(problem, tracer=None, limit=DEFAULT_LIMIT, stop=None):
-    """stop: threading.Event (tuỳ chọn) – được set khi người dùng bấm Dừng."""
+def DLS(problem, tracer=None, limit=None, stop=None):
     tracer = tracer or SearchTracer()
-    limit = max(0, min(int(limit), MAX_LIMIT))
+    if type(limit) is not int or limit < 0:
+        raise ValueError("DLS cần giới hạn độ sâu là số nguyên không âm.")
     visited = 0
     max_depth = 0
     goal_node = None
 
     def row(node, depth, action, nxt, res):
-        """Ghi một dòng vết: res = "call" (Gọi đệ quy) | "cutoff" | "success"."""
         tracer.log({"node": node.state, "depth": depth, "cost": node.path_cost,
                     "action": action, "next": nxt, "result": res},
                    keep=res == "success")

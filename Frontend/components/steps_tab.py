@@ -44,8 +44,9 @@ class StepsTab:
             self.title.config(text=f"{algo_label(run)}: {not_found_text(run)}.")
             return
         path, acts, costs = run["path"], run["acts"], run["costs"]
+        hint = "nhánh đi 1 ô" if run.get("slippery") else "bấm vào một dòng để nhảy tới bước đó"
         self.title.config(text=f"{algo_label(run)}: {fmt(len(acts))} bước  ·  chi phí "
-                               f"{fmt(run['cost'])}  ·  bấm vào một dòng để nhảy tới bước đó")
+                               f"{fmt(run['cost'])}  ·  {hint}")
         w, wg = len(str(len(acts))), len(str(run["cost"]))
         items = [f"{0:>{w}}.  {'Bắt đầu':<9}  g={0:<{wg}}  {short(path[0])}"]
         for i, (act, st) in enumerate(zip(acts, path[1:]), start=1):
